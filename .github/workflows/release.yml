@@ -93,6 +93,14 @@ jobs:
             -v "$PWD/${{ steps.package.outputs.archive }}:/archive.zip" \
             grafana/plugin-validator-cli -analyzer=metadatavalid /archive.zip
 
+      - name: Validate source maps against release source
+        run: |
+          docker run --pull=always \
+            -v "$PWD/${{ steps.package.outputs.archive }}:/archive.zip:ro" \
+            -v "$PWD:/source_code:ro" \
+            grafana/plugin-validator-cli \
+            -analyzer=jsMap -sourceCodeUri=file:///source_code /archive.zip
+
       - name: Attest plugin archive
         uses: actions/attest-build-provenance@v2
         with:
