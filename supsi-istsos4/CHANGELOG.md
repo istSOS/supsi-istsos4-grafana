@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Sort observation time series by ascending timestamp before returning them to Grafana, preserving timestamp/value pairs when API queries select the latest observations with descending order.
+
 ## 1.1.2 (2026-10-08)
 
 ### Changed

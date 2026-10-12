@@ -1,49 +1,58 @@
-# Submission checks — 1.1.1 candidate
+# Submission checks — 1.1.2 candidate
 
-Checked on 2026-10-07. These are local results, not a new Grafana submission result.
+Prepared on 2026-10-08. These are local results, not a Grafana submission result.
 
-## Corrections
+## Release changes
 
-- The existing `v1.1.0` source tag contains package version `1.0.0`. The candidate uses `1.1.1` in package.json, both lockfile version fields, citation metadata, and the built plugin. Publish a new matching `v1.1.1` source tag when the remaining review blocker is resolved; do not reuse `v1.1.0` as the source URL.
-- Grafana Go SDK updated from `0.292.0` to `0.297.0`; backend builds use Go `1.26.8`. Docker builders and CI use the same minimum toolchain.
-- Removed the query handler's reads of `NODE_ENV`, `GF_DEFAULT_APP_MODE`, and `GF_APP_MODE`. Query URL debug messages now use Grafana's logger directly.
-- Refreshed compatible npm dependencies, including the packages identified by the submission scanner. Updated existing DOMPurify and Immutable overrides and added a scoped js-cookie override for react-use. Its get/set/remove API was checked with a cookie round trip.
-- Configured ts-node's CommonJS module resolution explicitly to keep webpack configuration loading compatible with the refreshed Grafana TypeScript configuration.
-- Added release-version checks, backend tests, and frontend/backend vulnerability audits to the release workflow. The frontend audit currently blocks that workflow because of the finding below.
+- Promote the official Grafana toolchain upgrade to version 1.1.2: create-plugin 7.12.1, current webpack/lint/test template dependencies, and Node.js 22.23.3.
+- Align package.json, both root lockfile version fields, citation metadata, production plugin.json, and all six backend binaries on 1.1.2.
+- Date the changelog entry 2026-10-08. The source plugin.json retains the scaffold's version and date placeholders, which the production build replaces.
+- Preserve the running development container and its dist directory. Build and package the release from an isolated copy of the source tree, using the installed locked dependencies.
 
 ## Verification
 
 | Check | Local result |
 | --- | --- |
-| npm clean install | Passed against the final lockfile |
 | TypeScript | Passed |
-| ESLint | No errors; 20 deprecation warnings |
-| Frontend tests | 4 suites / 33 tests passed |
+| ESLint | Passed; 20 existing deprecation warnings |
+| Frontend tests | 4 suites / 34 tests passed |
 | Backend tests (`go test ./pkg/...`) | Passed |
-| Frontend production build | Passed; bundle-size warnings |
-| Backend build | All six platform binaries rebuilt |
-| govulncheck source scan (`./pkg/...`) | No vulnerabilities found |
-| govulncheck binary scans | No vulnerabilities found in all six binaries |
-| Release versions | Passed for `v1.1.1`; stale source, tag, built-plugin, and lockfile-root versions rejected in fixture checks |
+| Frontend production build | Passed; existing bundle-size warnings |
+| Backend build | All six platform binaries rebuilt with Go 1.26.8 |
+| Embedded backend versions | All six binaries verified as 1.1.2 with the expected plugin ID |
+| Release versions | Passed for expected tag name `v1.1.2` |
 | Official Grafana metadata validator | Passed (`-analyzer=metadatavalid`) |
-| ZIP integrity | Passed; 18 entries including six backend binaries |
+| Official Grafana source-map validator | Original archive reproduced 111 mismatches; corrected archive passed with no findings (`-analyzer=jsMap`, committed source supplied) |
+| ZIP integrity and executable permissions | Passed; 18 files including six backend binaries |
+| SHA1 checksum | Passed with `sha1sum --check` |
 
-The source scan covers the shipped Go plugin packages. The metadata validator check does not run all Grafana submission analyzers.
+The [toolchain verification report](toolchain-upgrade-2026-10-08.md) records the clean dependency installation, browser checks against Grafana 11.5.3, complete Docker image build, and Go source vulnerability scan performed before this version bump. Only release metadata and documentation changed for 1.1.2; the dependency graph and plugin behavior are unchanged from that verified upgrade.
 
 ## Remaining security findings
 
-The final npm audit reports no critical findings. The only directly reported high-severity vulnerability is **braces 3.0.3 / CVE-2026-93687**, a development-only transitive dependency. The audit counts 43 affected package entries because the same vulnerability propagates through tooling dependency chains; that is not 43 distinct high-severity vulnerabilities.
+The latest toolchain scan reports two unique high-severity advisories:
 
-The [upstream advisory](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) lists no patched release, and npm still publishes 3.0.3 as latest. It is required by chokidar and micromatch through build, lint, and test tools, including Sass, fork-ts-checker-webpack-plugin, eslint-webpack-plugin, fast-glob, and Jest. It is not included as a runtime module in the plugin bundle. Updating compatible versions has not removed it.
+- **braces 3.0.3 / CVE-2026-93687**, through Jest and eslint-webpack-plugin via micromatch. The [upstream advisory](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) lists no patched release.
+- **basic-ftp 5.3.1 / CVE-2026-102990**, introduced by the official signing tool through proxy-agent, pac-proxy-agent, and get-uri. The [upstream advisory](https://github.com/advisories/GHSA-c475-qrg2-pj4r) lists a fix starting at 6.2.1, while get-uri requires the 5.x line.
 
-There are also 19 moderate affected-package entries related to JavaScript OpenTelemetry, Moment, React Router, and sprintf-js. These have not been suppressed. This candidate must not be described as having a clean npm or complete Grafana submission scan.
-
-No advisory exclusions, package-name substitutions, or lockfile omissions were used. Resolving the high-severity blocker requires a maintained upstream fix, a verified tooling migration that removes every dependency path, or an accepted procedure from Grafana for this unpatched development-only finding.
+The scan also retains five moderate advisories involving JavaScript OpenTelemetry, Moment, React Router, and sprintf-js. No exclusions, substitutions, backports, or new overrides were applied. Updating the package version does not resolve these findings, and the release workflow's security audit remains enabled and blocked.
 
 ## Local archive
 
-- File: `supsi-istsos4-datasource-1.1.1.zip`
-- SHA1: `1e3ea75fb08a8a973b4bdc8299b5e630b4b3b23a`
-- Checksum file: `supsi-istsos4-datasource-1.1.1.zip.sha1`
+- File: `supsi-istsos4-datasource-1.1.2.zip`
+- Top-level directory: `supsi-istsos4-datasource/`
+- SHA1: `4092fcd5db1c4836c4dd3fca5966a75a0914c2c2`
+- Checksum file: `supsi-istsos4-datasource-1.1.2.zip.sha1`
+- Corrected production build directory: `/tmp/istsos-sourcemap-fix-kh46_5qo/repository/supsi-istsos4/dist/`
 
-No commit, source tag, GitHub release, or Grafana resubmission was made. The previous dist directory is preserved under the ignored `work/` directory.
+## Source-map correction after Grafana's 2026-10-08 report
+
+The original isolated build linked `node_modules` to the working repository. Webpack resolved that link and recorded build-machine paths in the source map. Grafana's validator could not resolve those paths from the submitted source and reported 111 mismatches.
+
+The replacement was built from committed source `aed639e1c686c810f481b93f9f1ffd586a2f3a35`, using `npm ci` to install the exact locked dependencies inside the isolated build directory. The generated map has 137 entries and no `/home/` or `/tmp/` paths. It was generated by the build, without editing the map afterward. Comparing the ZIPs confirms that only `module.js` and `module.js.map` changed. The backend manifest was checked against the committed source, and all six backend binaries are identical to the previous 1.1.2 archive.
+
+The original submitted archive is preserved at `/tmp/istsos-sourcemap-fix-kh46_5qo/original-submitted/supsi-istsos4-datasource-1.1.2.zip`, with SHA1 `786912f7786904c733d64c716d8152a657f59615`.
+
+The release workflow now runs Grafana's source-map comparison with the release source mounted, in addition to metadata validation. Use an immutable source ref matching the build when supplying the source URL to Grafana.
+
+The corrected archive is unsigned and remains version 1.1.2. The replacement ZIP and new checksum must be supplied together. The two security blockers above remain unresolved; the correction does not make the complete Grafana review pass. No replacement GitHub asset or Grafana resubmission was made by this correction.

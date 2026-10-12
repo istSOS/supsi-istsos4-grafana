@@ -61,4 +61,4 @@ No braces replacement, fork, backport, or new dependency override was applied. T
 
 Raw security scan results from this verification are available locally at `/tmp/istsos-toolchain-npm-audit.json` and `/tmp/istsos-toolchain-osv.json`.
 
-The plugin version remains 1.1.1, with the tooling changes recorded under **Unreleased**. No release was published or resubmitted.
+This toolchain verification was performed while the plugin version was 1.1.1. The changes are now included in version 1.1.2; see the [submission checks](submission-checks.md) for the release candidate and archive details.

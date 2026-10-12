@@ -243,8 +243,11 @@ func observationFrames(observations []entity, query models.IstSOS4Query) ([]*dat
 }
 
 func observationSeries(observations []entity, name, refID string, unit measurementUnit, endpoint string) (*data.Frame, error) {
-	times := make([]time.Time, 0, len(observations))
-	values := make([]float64, 0, len(observations))
+	type point struct {
+		timestamp time.Time
+		value     float64
+	}
+	points := make([]point, 0, len(observations))
 	for _, observation := range observations {
 		rawTime := stringValue(observation["phenomenonTime"])
 		if rawTime == "" {
@@ -261,8 +264,18 @@ func observationSeries(observations []entity, name, refID string, unit measureme
 		if err != nil {
 			return nil, err
 		}
-		times = append(times, timestamp)
-		values = append(values, value)
+		points = append(points, point{timestamp: timestamp, value: value})
+	}
+	// Grafana time series require ascending timestamps, even when the API
+	// query uses descending order to select the most recent observations.
+	sort.SliceStable(points, func(i, j int) bool {
+		return points[i].timestamp.Before(points[j].timestamp)
+	})
+	times := make([]time.Time, len(points))
+	values := make([]float64, len(points))
+	for index, point := range points {
+		times[index] = point.timestamp
+		values[index] = point.value
 	}
 	valueField := data.NewField("value", nil, values)
 	config := unit.fieldConfig()

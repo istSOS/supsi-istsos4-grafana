@@ -48,6 +48,95 @@ func TestTransformObservationsFrame(t *testing.T) {
 	}
 }
 
+func TestTransformObservationSeriesSortsTimesAndValuesTogether(t *testing.T) {
+	observations := []json.RawMessage{
+		json.RawMessage(`{"phenomenonTime":"2026-07-20T12:00:00Z","result":30}`),
+		json.RawMessage(`{"phenomenonTime":"2026-07-20T11:00:00Z","result":20}`),
+		json.RawMessage(`{"phenomenonTime":"2026-07-20T10:00:00Z","result":10}`),
+		json.RawMessage(`{"phenomenonTime":"2026-07-20T11:00:00Z","result":21}`),
+	}
+	expanded, err := json.Marshal(map[string]any{
+		"@iot.id": 1, "name": "Water level", "Observations": observations,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		query    models.IstSOS4Query
+		response *sensorthings.Response
+	}{
+		{
+			name:     "direct observations",
+			query:    models.IstSOS4Query{Entity: models.EntityObservations},
+			response: &sensorthings.Response{Value: observations},
+		},
+		{
+			name: "custom expanded observations",
+			query: models.IstSOS4Query{
+				Entity:     models.EntityDatastreams,
+				Expression: `/Datastreams?$select=@iot.id,name&$expand=Observations($select=result,phenomenonTime;$orderby=phenomenonTime desc;$top=2000)`,
+			},
+			response: &sensorthings.Response{Value: []json.RawMessage{expanded}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			frames, err := Transform(test.response, test.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(frames) != 1 {
+				t.Fatalf("expected one frame, got %d", len(frames))
+			}
+			frame := frames[0]
+			if frame.Rows() != 4 {
+				t.Fatalf("expected all four observations, got %d", frame.Rows())
+			}
+			for index, hour := range []int{10, 11, 11, 12} {
+				wantTime := time.Date(2026, 7, 20, hour, 0, 0, 0, time.UTC)
+				if got := frame.Fields[0].At(index).(time.Time); !got.Equal(wantTime) {
+					t.Fatalf("row %d timestamp = %s, want %s", index, got, wantTime)
+				}
+				wantValue := []float64{10, 20, 21, 30}[index]
+				if got := frame.Fields[1].At(index).(float64); got != wantValue {
+					t.Fatalf("row %d value = %f, want %f", index, got, wantValue)
+				}
+			}
+		})
+	}
+}
+
+func TestTransformObservationSeriesSortsBySelectedIntervalEndpoint(t *testing.T) {
+	response := &sensorthings.Response{Value: []json.RawMessage{
+		json.RawMessage(`{"phenomenonTime":"2026-07-20T09:00:00Z/2026-07-20T12:00:00Z","result":1}`),
+		json.RawMessage(`{"phenomenonTime":"2026-07-20T10:00:00Z/2026-07-20T11:00:00Z","result":2}`),
+	}}
+	for _, endpoint := range []string{"start", "end"} {
+		t.Run(endpoint, func(t *testing.T) {
+			frames, err := Transform(response, models.IstSOS4Query{
+				Entity: models.EntityObservations, PhenomenonTimeEndpoint: endpoint,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame := frames[0]
+			first := frame.Fields[0].At(0).(time.Time)
+			second := frame.Fields[0].At(1).(time.Time)
+			if !first.Before(second) {
+				t.Fatalf("timestamps are not ascending: %s, %s", first, second)
+			}
+			wantFirstValue := float64(1)
+			if endpoint == "end" {
+				wantFirstValue = 2
+			}
+			if got := frame.Fields[1].At(0).(float64); got != wantFirstValue {
+				t.Fatalf("first value = %f, want %f", got, wantFirstValue)
+			}
+		})
+	}
+}
+
 func TestTransformObservationPhenomenonTimeIntervalEndpoint(t *testing.T) {
 	response := &sensorthings.Response{Value: []json.RawMessage{
 		json.RawMessage(`{"@iot.id":1,"phenomenonTime":"2025-06-06T10:00:00Z/2026-08-20T08:56:00Z","result":12.5}`),

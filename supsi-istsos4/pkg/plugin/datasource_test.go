@@ -168,6 +168,58 @@ func TestQueryDataFetchesObservationFrame(t *testing.T) {
 	}
 }
 
+func TestQueryDataKeepsDescendingObservationQueryAndReturnsAscendingSeries(t *testing.T) {
+	var requestedExpand string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedExpand = r.URL.Query().Get("$expand")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"value":[{
+			"@iot.id":1,"name":"Water level","Observations":[
+				{"phenomenonTime":"2026-07-20T12:00:00Z","result":30},
+				{"phenomenonTime":"2026-07-20T11:00:00Z","result":20},
+				{"phenomenonTime":"2026-07-20T10:00:00Z","result":10}
+			]
+		}]}`))
+	}))
+	defer server.Close()
+
+	expand := "Observations($select=result,phenomenonTime;$orderby=phenomenonTime desc;$top=2000)"
+	queryJSON := queryJSONForTest(t, models.IstSOS4Query{
+		Entity:     models.EntityDatastreams,
+		Expression: "/Datastreams?$filter=Thing/@iot.id eq 1 and ObservedProperty/name eq 'Water level'&$select=@iot.id,name&$expand=" + expand,
+	})
+	ds := Datasource{
+		config:     &models.PluginSettings{APIURL: server.URL, AuthType: "anonymous", Secrets: &models.SecretPluginSettings{}},
+		httpClient: server.Client(),
+	}
+	response, err := ds.QueryData(context.Background(), &backend.QueryDataRequest{
+		Queries: []backend.DataQuery{{RefID: "A", JSON: queryJSON}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := response.Responses["A"]
+	if result.Error != nil {
+		t.Fatal(result.Error)
+	}
+	if requestedExpand != expand {
+		t.Fatalf("API query changed: got %q, want %q", requestedExpand, expand)
+	}
+	if len(result.Frames) != 1 || result.Frames[0].Rows() != 3 {
+		t.Fatalf("expected one series containing all three observations, got %v", result.Frames)
+	}
+	frame := result.Frames[0]
+	for index, value := range []float64{10, 20, 30} {
+		wantTime := time.Date(2026, 7, 20, 10+index, 0, 0, 0, time.UTC)
+		if got := frame.Fields[0].At(index).(time.Time); !got.Equal(wantTime) {
+			t.Fatalf("row %d timestamp = %s, want %s", index, got, wantTime)
+		}
+		if got := frame.Fields[1].At(index).(float64); got != value {
+			t.Fatalf("row %d value = %f, want %f", index, got, value)
+		}
+	}
+}
+
 func TestQueryDataUsesNavigationPath(t *testing.T) {
 	var gotPath string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

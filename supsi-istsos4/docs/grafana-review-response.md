@@ -1,17 +1,30 @@
 Hi Esteban,
 
-Thank you for the detailed checks. We have prepared a version 1.1.1 candidate addressing the version mismatch, outdated Go SDK/toolchain, prohibited environment-variable reads, and the dependency findings for which compatible fixes are available.
+Thank you for moving our submission forward and for explaining the required architectural changes. We have implemented them, following the backend data source guidance you provided, and updated the submission to version 1.1.2.
 
-The mismatch came from the v1.1.0 source tag still containing package version 1.0.0. The candidate's source and built-plugin versions now agree, and we have added a release check that also validates the lockfile and source tag before packaging.
+The plugin now uses Grafana's standard backend query mechanism:
 
-We updated the Grafana Go SDK to 0.297.0, rebuilt all six backend binaries with Go 1.26.8, and removed the flagged environment-variable reads. Backend tests and all 33 frontend tests pass. govulncheck reports no vulnerabilities in the plugin source or any of the rebuilt binaries, and the official metadata validator passes.
+- The frontend data source extends `DataSourceWithBackend` and delegates data queries to the backend.
+- The backend `QueryData` handler queries the real SensorThings API. The fixed placeholder frame has been removed.
+- Query construction, API requests, pagination—including expanded Observations—and data-frame transformation now run in the Go backend.
+- Anonymous and OAuth2 authentication are handled by the backend. The custom `CallResource` proxy and the `plugin.json` proxy routes have been removed.
+- Dashboard, Explore, variable, and alert queries use the backend query path, so alert evaluations query the real API rather than placeholder data. Save & Test also checks connectivity to the configured API.
 
-One high-severity finding remains: braces 3.0.3, CVE-2026-93687. This is a transitive dependency of our build, lint, and test tools and is not included as a runtime module in the plugin bundle. The upstream advisory currently lists no patched version:
-https://github.com/advisories/GHSA-vfj7-8cjw-p6xm
+The updated frontend and backend implementations are available here:
 
-Could you advise on the accepted review procedure for this unpatched development-only dependency? We have kept the finding visible, and our release audit remains blocked by it. The npm audit also retains moderate findings, so we are not claiming a fully clean dependency scan.
+- https://github.com/istSOS/supsi-istsos4-grafana/blob/aed639e1c686c810f481b93f9f1ffd586a2f3a35/supsi-istsos4/src/datasource.ts
+- https://github.com/istSOS/supsi-istsos4-grafana/blob/aed639e1c686c810f481b93f9f1ffd586a2f3a35/supsi-istsos4/pkg/plugin/datasource.go
 
-Once the remaining blocker is resolved, we will publish the matching source tag and update the submission through My Plugins.
+We also updated the official development scaffold to `@grafana/create-plugin` 7.12.1, Node.js to 22.23.3, and the Grafana Go SDK to 0.297.0 with Go 1.26.8. All 34 frontend tests, backend tests, browser checks, and production builds pass. The source-map packaging issue has been corrected; the latest submission report no longer flags it.
+
+However, the latest automated checks still block review because of two high-severity vulnerabilities in transitive development dependencies:
+
+- `braces` 3.0.3 — CVE-2026-93687, through Jest and eslint-webpack-plugin via micromatch.
+- `basic-ftp` 5.3.1 — CVE-2026-102990, through the official `@grafana/sign-plugin` dependency chain: proxy-agent → pac-proxy-agent → get-uri → basic-ftp.
+
+These findings appear to originate from dependencies used by the official Grafana development tooling, and updating to the current scaffold did not remove them. We do not currently know how to resolve them while retaining the supported tooling. We have kept the findings visible and have not excluded or suppressed them.
+
+Could you advise which supported toolchain versions or official remediation steps we should use? If the upstream tooling remains affected, what review procedure should we follow to continue with the submission?
 
 Best regards,
 Daniele
