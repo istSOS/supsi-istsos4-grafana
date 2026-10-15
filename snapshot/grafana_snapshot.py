@@ -44,7 +44,7 @@ SELENIUM_TIMEOUT = int(os.getenv("SELENIUM_TIMEOUT", "30"))
 DASHBOARD_READY_TIMEOUT = int(os.getenv("DASHBOARD_READY_TIMEOUT", "15"))
 DASHBOARD_INITIAL_WAIT = float(os.getenv("DASHBOARD_INITIAL_WAIT", "3"))
 DASHBOARD_SETTLE_SECONDS = float(os.getenv("DASHBOARD_SETTLE_SECONDS", "5"))
-DASHBOARD_EXTRA_WAIT = float(os.getenv("DASHBOARD_EXTRA_WAIT", "10"))
+DASHBOARD_EXTRA_WAIT = float(os.getenv("DASHBOARD_EXTRA_WAIT", "5"))
 GECKODRIVER_PATH = os.getenv("GECKODRIVER_PATH", "/usr/local/bin/geckodriver")
 
 
@@ -112,14 +112,93 @@ def disable_annotations_from_snapshot_dashboard(dashboard: dict) -> dict:
     return dashboard
 
 
+PANEL_TIME_KEYS = ("timeFrom", "timeShift", "hideTimeOverride")
+
+
+def iter_v1_panels(panels):
+    for panel in panels or []:
+        yield panel
+        yield from iter_v1_panels(panel.get("panels"))
+
+
+def panel_time_overrides(source_dashboard: dict) -> dict:
+    """Map panel id -> {timeFrom, timeShift, hideTimeOverride}, v1 or v2 source."""
+    if "elements" in source_dashboard:  # v2 schema
+        panels = [
+            {
+                "id": element.get("spec", {}).get("id"),
+                **element.get("spec", {})
+                .get("data", {})
+                .get("spec", {})
+                .get("queryOptions", {}),
+            }
+            for element in source_dashboard["elements"].values()
+        ]
+    else:
+        panels = iter_v1_panels(source_dashboard.get("panels"))
+
+    overrides = {
+        panel["id"]: {k: panel[k] for k in PANEL_TIME_KEYS if panel.get(k)}
+        for panel in panels
+        if panel.get("id") is not None
+    }
+    return {pid: o for pid, o in overrides.items() if o}
+
+
+def adjust_snapshot_dashboard(dashboard: dict, source_dashboard: dict) -> dict:
+    """Hide the time picker and restore per-panel relative time / time shift
+    from the source dashboard, for both v1 and v2 snapshot schemas.
+
+    Grafana applies a panel timeFrom only when the dashboard range is relative
+    (PanelTimeRange.getTimeOverride), so the snapshot keeps the source's
+    relative range (e.g. now-7d..now) instead of the absolute capture range.
+    """
+    dashboard = disable_annotations_from_snapshot_dashboard(dashboard)
+
+    overrides = panel_time_overrides(source_dashboard)
+    print(f"Panel time overrides: {overrides}", flush=True)
+
+    source_time = source_dashboard.get("timeSettings") or source_dashboard.get(
+        "time", {}
+    )
+    relative_range = {
+        k: source_time[k] for k in ("from", "to") if source_time.get(k)
+    }
+
+    if "elements" in dashboard:  # v2 schema
+        time_settings = dashboard.setdefault("timeSettings", {})
+        time_settings["hideTimepicker"] = True
+        if overrides:
+            time_settings.update(relative_range)
+        for element in dashboard["elements"].values():
+            spec = element.get("spec", {})
+            override = overrides.get(spec.get("id"))
+            if override:
+                query_options = (
+                    spec.setdefault("data", {})
+                    .setdefault("spec", {})
+                    .setdefault("queryOptions", {})
+                )
+                query_options.update(override)
+    else:  # v1 schema
+        dashboard.setdefault("timepicker", {})["hidden"] = True
+        if overrides:
+            dashboard.setdefault("time", {}).update(relative_range)
+        for panel in iter_v1_panels(dashboard.get("panels")):
+            panel.update(overrides.get(panel.get("id"), {}))
+
+    return dashboard
+
+
 def create_snapshot_from_existing_payload(
     session: requests.Session,
     snapshot_data: dict,
     dashboard_title: str,
+    source_dashboard: dict,
 ) -> dict:
     body = {
-        "dashboard": disable_annotations_from_snapshot_dashboard(
-            snapshot_data["dashboard"]
+        "dashboard": adjust_snapshot_dashboard(
+            snapshot_data["dashboard"], source_dashboard
         ),
         "name": dashboard_title,
         "key": dashboard_title,
@@ -663,6 +742,7 @@ def main():
                 session=session,
                 snapshot_data=snapshot_data_selenium,
                 dashboard_title=title,
+                source_dashboard=dashboard_json,
             )
 
             print(
