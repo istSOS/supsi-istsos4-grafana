@@ -89,12 +89,15 @@ func TestQueryDataInjectsGrafanaRangeIntoExpandedObservations(t *testing.T) {
 	}
 }
 
-func TestQueryDataFetchesObservationFrame(t *testing.T) {
+func TestQueryDataFetchesObservationFrameForSavedDataArrayQuery(t *testing.T) {
 	var gotPath string
 	var gotQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotQuery = r.URL.RawQuery
+		if r.URL.Query().Has("$resultFormat") {
+			t.Error("saved Data Array setting should be omitted from the SensorThings request")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"value": [
@@ -105,17 +108,13 @@ func TestQueryDataFetchesObservationFrame(t *testing.T) {
 	}))
 	defer server.Close()
 
-	top := 2
-	queryModel := models.IstSOS4Query{
-		Entity:              models.EntityObservations,
-		Top:                 &top,
-		UseGrafanaTimeRange: true,
-		Alias:               "Temperature",
-	}
-	queryJSON, err := json.Marshal(queryModel)
-	if err != nil {
-		t.Fatal(err)
-	}
+	queryJSON := json.RawMessage(`{
+		"entity": "Observations",
+		"resultFormat": "dataArray",
+		"top": 2,
+		"useGrafanaTimeRange": true,
+		"alias": "Temperature"
+	}`)
 
 	ds := Datasource{
 		config: &models.PluginSettings{
@@ -672,7 +671,7 @@ func TestGetSensorThingsPageRetriesEncodedEquivalentAfterBadRequest(t *testing.T
 		httpClient: server.Client(),
 	}
 	requestURL := server.URL + "/Datastreams?$expand=Observations($top=1;$skip=1)"
-	page, err := ds.getSensorThingsPage(context.Background(), requestURL)
+	page, _, err := ds.getSensorThingsPage(context.Background(), requestURL)
 	if err != nil {
 		t.Fatal(err)
 	}

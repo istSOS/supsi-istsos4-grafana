@@ -84,11 +84,6 @@ export class QueryBuilder implements MyQueryBuilder {
     return this;
   }
 
-  resultFormat(format: 'default' | 'dataArray'): QueryBuilder {
-    this.query.resultFormat = format;
-    return this;
-  }
-
   build(): IstSOS4Query {
     if (!this.query.entity) {
       throw new Error('Entity type is required');
@@ -186,10 +181,6 @@ export function buildODataQuery(query: IstSOS4Query, encode = true): string {
 
   if (query.count) {
     params.push('$count=true');
-  }
-
-  if (query.resultFormat && query.resultFormat !== 'default') {
-    params.push(`$resultFormat=${query.resultFormat}`);
   }
 
   if (query.asOf) {

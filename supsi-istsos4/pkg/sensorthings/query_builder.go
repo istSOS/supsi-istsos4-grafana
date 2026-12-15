@@ -95,9 +95,6 @@ func BuildURL(baseURL string, query models.IstSOS4Query) (string, error) {
 	if query.Count {
 		values.Set("$count", "true")
 	}
-	if query.ResultFormat != "" && query.ResultFormat != "default" {
-		values.Set("$resultFormat", query.ResultFormat)
-	}
 	if query.AsOf != "" {
 		values.Set("asOf", query.AsOf)
 	}

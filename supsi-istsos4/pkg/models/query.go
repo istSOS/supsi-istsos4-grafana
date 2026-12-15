@@ -29,7 +29,6 @@ type IstSOS4Query struct {
 	Top                    *int                `json:"top,omitempty"`
 	Skip                   *int                `json:"skip,omitempty"`
 	Count                  bool                `json:"count,omitempty"`
-	ResultFormat           string              `json:"resultFormat,omitempty"`
 	Expression             string              `json:"expression,omitempty"`
 	FollowNextLink         *bool               `json:"followNextLink,omitempty"`
 	AsOf                   string              `json:"asOf,omitempty"`

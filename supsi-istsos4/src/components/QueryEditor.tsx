@@ -15,7 +15,7 @@ import { MyDataSourceOptions, IstSOS4Query, EntityType, ExpandOption, FilterCond
 import { buildEntityResourcePath, buildODataQuery } from '../queryBuilder';
 import { FilterPanel } from './FilterPanel';
 import { OBSERVATION_ORDER_BY_OPTIONS, ResultOptionsFields } from './ResultOptionsFields';
-import { ENTITY_OPTIONS, RESULT_FORMAT_OPTIONS } from '../utils/constants';
+import { ENTITY_OPTIONS } from '../utils/constants';
 import { compareEntityNames, getStyles, getExpandOptions } from '../utils/utils';
 
 type Props = QueryEditorProps<DataSource, IstSOS4Query, MyDataSourceOptions>;
@@ -62,7 +62,6 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
     ...query,
     entity: query.entity || 'Things',
     count: query.count || false,
-    resultFormat: query.resultFormat || 'default',
     filters: query.filters || [],
     followNextLink: query.followNextLink ?? true,
     useGrafanaTimeRange,
@@ -121,10 +120,6 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
       ...currentQuery,
       skip: value && !isNaN(parsedValue) ? parsedValue : undefined,
     });
-  };
-
-  const onResultFormatChange = (value: SelectableValue<string>) => {
-    onChange({ ...currentQuery, resultFormat: value.value as 'default' | 'dataArray' });
   };
 
   const onFollowNextLinkChange = (value: SelectableValue<boolean>) => {
@@ -412,14 +407,6 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
           <InlineFieldRow>
             <InlineField label="Alias" labelWidth={12} tooltip="Display name for this query">
               <Input value={currentQuery.alias || ''} onChange={onAliasChange} width={20} placeholder="Query alias" />
-            </InlineField>
-            <InlineField label="Result Format" labelWidth={16} tooltip="Format of the response">
-              <Select
-                options={RESULT_FORMAT_OPTIONS}
-                value={RESULT_FORMAT_OPTIONS.find((opt) => opt.value === currentQuery.resultFormat)}
-                onChange={onResultFormatChange}
-                width={15}
-              />
             </InlineField>
             <InlineField
               label="Follow nextLink"

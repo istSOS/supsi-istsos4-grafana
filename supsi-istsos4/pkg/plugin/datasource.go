@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/ist-sos4/ist-sos4-grafana/pkg/frames"
@@ -32,18 +35,37 @@ var (
 )
 
 // NewDatasource creates a new datasource instance.
-func NewDatasource(_ context.Context, settings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
+func NewDatasource(ctx context.Context, settings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
 	config, err := models.LoadPluginSettings(settings)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Datasource{
-		config: config,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
-	}, nil
+	opts, err := settings.HTTPClientOptions(ctx)
+	if err != nil {
+		return nil, errors.New("Unable to load HTTP client settings")
+	}
+	// Retain the SDK defaults and supply a fallback when Grafana has no response limit configured.
+	opts.ConfigureMiddleware = func(_ httpclient.Options, middleware []httpclient.Middleware) []httpclient.Middleware {
+		for i, m := range middleware {
+			if named, ok := m.(httpclient.MiddlewareName); ok && named.MiddlewareName() == httpclient.ResponseLimitMiddlewareName {
+				middleware[i] = httpclient.ResponseLimitMiddleware(fallbackResponseLimit)
+			}
+		}
+		return middleware
+	}
+	client, err := httpclient.New(opts)
+	if err != nil {
+		return nil, errors.New("Unable to initialize HTTP client")
+	}
+	d := &Datasource{config: config, httpClient: client}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return d.validateTargetURL(req.URL)
+	}
+	return d, nil
 }
 
 // Datasource is an example datasource which can respond to data queries, reports
@@ -62,7 +84,12 @@ type oauthToken struct {
 	ExpiresAt    time.Time
 }
 
-const expandedObservationsConcurrency = 4
+const (
+	expandedObservationsConcurrency = 4
+	fallbackResponseLimit           = 32 * 1024 * 1024 // bytes per response
+)
+
+var errAuthentication = errors.New("authentication failed")
 
 type tokenResponse struct {
 	AccessToken       string      `json:"access_token"`
@@ -80,46 +107,49 @@ func (d *Datasource) Dispose() {
 	// Clean up datasource instance resources.
 }
 
-func (d *Datasource) proxyGET(ctx context.Context, target string) (int, http.Header, []byte, error) {
-	status, headers, body, err := d.doGET(ctx, target)
+func (d *Datasource) proxyGET(ctx context.Context, target string) (int, string, []byte, error) {
+	status, responseURL, body, err := d.doGET(ctx, target)
 	if err != nil {
-		return 0, nil, nil, err
+		return status, responseURL, nil, err
 	}
 
 	if status == http.StatusUnauthorized && d.config.AuthType == "oauth2" {
 		d.clearToken()
-		status, headers, body, err = d.doGET(ctx, target)
+		return d.doGET(ctx, target)
 	}
 
-	return status, headers, body, err
+	return status, responseURL, body, nil
 }
 
-func (d *Datasource) doGET(ctx context.Context, target string) (int, http.Header, []byte, error) {
+func (d *Datasource) doGET(ctx context.Context, target string) (int, string, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("create request: %w", err)
+		return 0, "", nil, fmt.Errorf("create request: %w", err)
+	}
+	if err := d.validateTargetURL(req.URL); err != nil {
+		return 0, "", nil, err
 	}
 
 	if d.config.AuthType == "oauth2" {
 		token, err := d.authToken(ctx)
 		if err != nil {
-			return 0, nil, nil, err
+			return 0, "", nil, fmt.Errorf("%w: %w", errAuthentication, err)
 		}
 		req.Header.Set("Authorization", strings.TrimSpace(token.TokenType+" "+token.AccessToken))
 	}
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("send request: %w", err)
+		return 0, "", nil, fmt.Errorf("send request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("read response: %w", err)
+		return resp.StatusCode, resp.Request.URL.String(), nil, fmt.Errorf("read response: %w", err)
 	}
 
-	return resp.StatusCode, resp.Header, body, nil
+	return resp.StatusCode, resp.Request.URL.String(), body, nil
 }
 
 func (d *Datasource) authToken(ctx context.Context) (oauthToken, error) {
@@ -171,6 +201,9 @@ func (d *Datasource) requestToken(ctx context.Context, path string, values url.V
 	if err != nil {
 		return oauthToken{}, fmt.Errorf("create token request: %w", err)
 	}
+	if err := d.validateTargetURL(req.URL); err != nil {
+		return oauthToken{}, err
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := d.httpClient.Do(req)
@@ -179,20 +212,20 @@ func (d *Datasource) requestToken(ctx context.Context, path string, values url.V
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return oauthToken{}, fmt.Errorf("token endpoint returned HTTP %d", resp.StatusCode)
+	}
+
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return oauthToken{}, fmt.Errorf("read token response: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return oauthToken{}, fmt.Errorf("token endpoint returned HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
 	var tokenResp tokenResponse
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	if err := decoder.Decode(&tokenResp); err != nil {
-		return oauthToken{}, fmt.Errorf("decode token response: %w", err)
+		return oauthToken{}, errors.New("invalid token response")
 	}
 
 	accessToken := tokenResp.AccessToken
@@ -237,24 +270,25 @@ func (d *Datasource) clearToken() {
 	d.token = oauthToken{}
 }
 
-func (d *Datasource) validateTargetURL(target string) error {
-	targetURL, err := url.Parse(target)
-	if err != nil {
-		return fmt.Errorf("invalid target URL")
-	}
+func (d *Datasource) validateTargetURL(targetURL *url.URL) error {
 	baseURL, err := url.Parse(d.config.APIURL)
-	if err != nil {
+	if err != nil || baseURL.Host == "" || (baseURL.Scheme != "http" && baseURL.Scheme != "https") {
 		return fmt.Errorf("invalid API URL")
 	}
-	if targetURL.Scheme != baseURL.Scheme || targetURL.Host != baseURL.Host {
+	if targetURL.Scheme != baseURL.Scheme || targetURL.Host != baseURL.Host || targetURL.User != nil || targetURL.Opaque != "" {
 		return fmt.Errorf("target URL must match the configured API URL")
 	}
 	basePath := strings.TrimRight(baseURL.EscapedPath(), "/")
-	targetPath := targetURL.EscapedPath()
-	if basePath != "" && targetPath != basePath && !strings.HasPrefix(targetPath, basePath+"/") {
+	// Check both the escaped path and its normalized form, and reject ambiguous path separators and nested escapes.
+	if basePath != "" && (!isWithinPath(basePath, targetURL.EscapedPath()) ||
+		!isWithinPath(path.Clean(baseURL.Path), path.Clean(targetURL.Path)) || strings.ContainsAny(targetURL.Path, `\%`)) {
 		return fmt.Errorf("target URL must be inside the configured API URL path")
 	}
 	return nil
+}
+
+func isWithinPath(base, target string) bool {
+	return target == base || strings.HasPrefix(target, base+"/")
 }
 
 func joinURL(baseURL string, path string) (string, error) {
@@ -360,15 +394,12 @@ func (d *Datasource) getAllSensorThingsPages(ctx context.Context, firstURL strin
 			return nil, fmt.Errorf("SensorThings pagination cycle detected at %s", nextURL)
 		}
 		visited[nextURL] = struct{}{}
-		if err := d.validateTargetURL(nextURL); err != nil {
-			return nil, fmt.Errorf("refusing SensorThings nextLink: %w", err)
-		}
-		page, err := d.getSensorThingsPage(ctx, nextURL)
+		page, responseURL, err := d.getSensorThingsPage(ctx, nextURL)
 		if err != nil {
 			return nil, err
 		}
 		if expandObservations {
-			if err := d.hydrateExpandedObservationsPage(ctx, page.Value, followNextLink, nextURL); err != nil {
+			if err := d.hydrateExpandedObservationsPage(ctx, page.Value, followNextLink, responseURL); err != nil {
 				return nil, err
 			}
 		}
@@ -376,7 +407,7 @@ func (d *Datasource) getAllSensorThingsPages(ctx context.Context, firstURL strin
 		combined.Count = page.Count
 		combined.NextLink = page.NextLink
 		if followNextLink {
-			resolved, err := resolveResponseURL(nextURL, page.NextLink)
+			resolved, err := resolveResponseURL(responseURL, page.NextLink)
 			if err != nil {
 				return nil, fmt.Errorf("resolve SensorThings nextLink: %w", err)
 			}
@@ -521,15 +552,12 @@ func (d *Datasource) hydrateExpandedObservations(ctx context.Context, raw json.R
 			return nil, fmt.Errorf("expanded Observations pagination cycle detected at %s", nextLink)
 		}
 		visited[nextLink] = struct{}{}
-		if err := d.validateTargetURL(nextLink); err != nil {
-			return nil, fmt.Errorf("refusing expanded Observations nextLink: %w", err)
-		}
-		page, err := d.getSensorThingsPage(ctx, nextLink)
+		page, responseURL, err := d.getSensorThingsPage(ctx, nextLink)
 		if err != nil {
 			return nil, err
 		}
 		observations = append(observations, page.Value...)
-		resolved, err := resolveResponseURL(nextLink, page.NextLink)
+		resolved, err := resolveResponseURL(responseURL, page.NextLink)
 		if err != nil {
 			return nil, fmt.Errorf("resolve expanded Observations nextLink: %w", err)
 		}
@@ -560,23 +588,22 @@ func resolveResponseURL(responseURL, link string) (string, error) {
 	return base.ResolveReference(reference).String(), nil
 }
 
-func (d *Datasource) getSensorThingsPage(ctx context.Context, requestURL string) (*sensorthings.Response, error) {
-	status, _, body, err := d.proxyGET(ctx, requestURL)
+func (d *Datasource) getSensorThingsPage(ctx context.Context, requestURL string) (*sensorthings.Response, string, error) {
+	status, responseURL, body, err := d.proxyGET(ctx, requestURL)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if status == http.StatusBadRequest {
 		canonicalURL, canonicalErr := canonicalizeQueryURL(requestURL)
 		if canonicalErr == nil && canonicalURL != requestURL {
-			status, _, body, err = d.proxyGET(ctx, canonicalURL)
+			status, responseURL, body, err = d.proxyGET(ctx, canonicalURL)
 			if err != nil {
-				return nil, fmt.Errorf("retry encoded SensorThings URL: %w", err)
+				return nil, "", fmt.Errorf("retry encoded SensorThings URL: %w", err)
 			}
-			requestURL = canonicalURL
 		}
 	}
 	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("SensorThings API returned HTTP %d for %s: %s", status, requestURL, string(body))
+		return nil, "", fmt.Errorf("SensorThings API returned HTTP %d for %s: %s", status, responseURL, string(body))
 	}
 
 	var page sensorthings.Response
@@ -584,17 +611,17 @@ func (d *Datasource) getSensorThingsPage(ctx context.Context, requestURL string)
 		var envelope map[string]json.RawMessage
 		if err := json.Unmarshal(body, &envelope); err == nil {
 			if _, ok := envelope["value"]; ok {
-				return &page, nil
+				return &page, responseURL, nil
 			}
 		}
 	}
 
 	var raw json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("decode SensorThings response: %w", err)
+		return nil, "", fmt.Errorf("decode SensorThings response: %w", err)
 	}
 	page.Value = []json.RawMessage{raw}
-	return &page, nil
+	return &page, responseURL, nil
 }
 
 func canonicalizeQueryURL(requestURL string) (string, error) {
@@ -633,61 +660,44 @@ func canonicalizeQueryComponent(component string) string {
 // The main use case for these health checks is the test button on the
 // datasource configuration page which allows users to verify that
 // a datasource is working as expected.
-func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRequest) (*backend.CheckHealthResult, error) {
-	res := &backend.CheckHealthResult{}
-	config, err := models.LoadPluginSettings(*req.PluginContext.DataSourceInstanceSettings)
-
-	if err != nil {
-		res.Status = backend.HealthStatusError
+func (d *Datasource) CheckHealth(ctx context.Context, _ *backend.CheckHealthRequest) (*backend.CheckHealthResult, error) {
+	res := &backend.CheckHealthResult{Status: backend.HealthStatusError}
+	config := d.config
+	if config == nil {
 		res.Message = "Unable to load settings"
 		return res, nil
 	}
 
 	if config.APIURL == "" {
-		res.Status = backend.HealthStatusError
 		res.Message = "API URL is missing"
 		return res, nil
 	}
 
 	if config.AuthType == "oauth2" && config.OAuth2TokenURL == "" {
-		res.Status = backend.HealthStatusError
 		res.Message = "OAuth2 token URL is missing"
 		return res, nil
 	}
 
 	if config.AuthType == "oauth2" && config.OAuth2Username == "" {
-		res.Status = backend.HealthStatusError
 		res.Message = "OAuth2 username is missing"
 		return res, nil
 	}
 
 	if config.AuthType == "oauth2" && config.Secrets.OAuth2Password == "" {
-		res.Status = backend.HealthStatusError
 		res.Message = "OAuth2 password is missing"
 		return res, nil
 	}
 
 	healthURL := strings.TrimRight(d.sensorThingsBaseURL(), "/") + "/"
-	status, _, body, err := d.proxyGET(ctx, healthURL)
-	if err != nil {
-		return &backend.CheckHealthResult{
-			Status:  backend.HealthStatusError,
-			Message: fmt.Sprintf("Unable to connect to SensorThings API: %v", err),
-		}, nil
+	status, _, _, err := d.proxyGET(ctx, healthURL)
+	switch {
+	case errors.Is(err, errAuthentication), status == http.StatusUnauthorized, status == http.StatusForbidden:
+		res.Message = "Authentication failed"
+	case err != nil, status < 200 || status >= 300:
+		res.Message = "Connection failed"
+	default:
+		res.Status = backend.HealthStatusOk
+		res.Message = "Successfully connected to SensorThings API"
 	}
-	if status < 200 || status >= 300 {
-		message := strings.TrimSpace(string(body))
-		if len(message) > 200 {
-			message = message[:200]
-		}
-		return &backend.CheckHealthResult{
-			Status:  backend.HealthStatusError,
-			Message: fmt.Sprintf("SensorThings API returned HTTP %d: %s", status, message),
-		}, nil
-	}
-
-	return &backend.CheckHealthResult{
-		Status:  backend.HealthStatusOk,
-		Message: "Successfully connected to SensorThings API",
-	}, nil
+	return res, nil
 }

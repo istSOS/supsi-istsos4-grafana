@@ -20,7 +20,6 @@ export interface IstSOS4Query extends DataQuery {
   top?: number;
   skip?: number;
   count?: boolean;
-  resultFormat?: ResultFormat;
   expression?: string;
   followNextLink?: boolean;
 
@@ -60,7 +59,6 @@ export interface MyQuery extends DataQuery {
 export const DEFAULT_QUERY: Partial<IstSOS4Query> = {
   entity: 'Things',
   count: false,
-  resultFormat: 'default',
   filters: [],
   expression: '',
   followNextLink: true,
@@ -104,9 +102,6 @@ export interface OrderByOption {
   property: string;
   direction: 'asc' | 'desc';
 }
-
-// Result format options
-export type ResultFormat = 'default' | 'dataArray';
 
 // Filter operators
 export type FilterOperator =

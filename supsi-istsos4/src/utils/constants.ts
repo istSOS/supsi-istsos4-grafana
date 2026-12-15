@@ -20,11 +20,6 @@ export const ENTITY_OPTIONS: Array<SelectableValue<EntityType>> = [
   { label: 'Historical Locations', value: 'HistoricalLocations', description: 'Movement history of Things' },
 ];
 
-export const RESULT_FORMAT_OPTIONS: Array<SelectableValue<string>> = [
-  { label: 'Default', value: 'default' },
-  { label: 'Data Array', value: 'dataArray' },
-];
-
 export const THINGS_EXPAND_OPTIONS: Array<SelectableValue<EntityType>> = [
   { label: 'Locations', value: 'Locations', description: 'Include related locations' },
   { label: 'Datastreams', value: 'Datastreams', description: 'Include related datastreams' },
