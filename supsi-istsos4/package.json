@@ -89,7 +89,7 @@
   },
   "overrides": {
     "@grafana/data": {
-      "dompurify": "3.4.16"
+      "dompurify": "3.5.1"
     },
     "@grafana/ui": {
       "immutable": "5.1.9",
