@@ -1,14 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.1.3 (2026-12-15)
 
 ### Added
 
 - Add native `in` list filters and `not` negation for individual conditions and nested groups, including expanded Observations and multivalue Grafana variables.
 
+### Changed
+
+- Use Grafana's SDK HTTP client for SensorThings and OAuth requests, with bounded response bodies and validation of redirect destinations.
+- Remove the Data Array selector. Saved queries using Data Array now request ordinary observations.
+- Update the official scaffold to `@grafana/create-plugin` 10.2.2, Node.js to 24.24.0, and the Grafana signing tool to 4.0.0.
+
 ### Fixed
 
+- Return safe connection and authentication messages in Save & test and omit token endpoint response text from errors.
 - Sort observation time series by ascending timestamp before returning them to Grafana, preserving timestamp/value pairs when API queries select the latest observations with descending order.
+
+### Known limitations
+
+- The frontend audit still reports a high-severity React Router finding through Grafana's UI dependencies.
 
 ## 1.1.2 (2026-10-08)
 
