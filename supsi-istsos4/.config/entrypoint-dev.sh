@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -eo pipefail
 cd /plugin
 
 # Set proper permissions for directories we can control (skip mounted files)
@@ -12,14 +12,18 @@ find /plugin -name "*.sh" -exec chmod +x {} \; 2>/dev/null || true
 mkdir -p /tmp/plugin-build
 chown -R 472:0 /tmp/plugin-build 2>/dev/null || true
 
-# Install dependencies if node_modules doesn't exist or is empty
-if [ ! -d "node_modules" ] || [ -z "$(ls -A node_modules)" ]; then
-    echo "Installing npm dependencies..."
+# The named volume survives rebuilds. Refresh it when the packages or toolchain change.
+dependency_stamp=node_modules/.plugin-dependencies
+dependency_digest=$(sha256sum package.json package-lock.json)
+dependency_digest=$(printf '%s\n' "$dependency_digest" "$(node --version)" "$(npm --version)" | sha256sum)
+if [ "$(cat "$dependency_stamp" 2>/dev/null || true)" != "$dependency_digest" ]; then
+    echo "Installing npm dependencies from the lockfile..."
     # Run as root first, then change ownership
-    npm install || {
+    npm ci --include=dev || {
         echo "Failed to install dependencies as root, trying as grafana user..."
-        su-exec 472:0 npm install
+        su-exec 472:0 npm ci --include=dev
     }
+    printf '%s\n' "$dependency_digest" > "$dependency_stamp"
     # Try to set ownership, but don't fail if we can't
     chown -R 472:0 node_modules 2>/dev/null || true
 fi

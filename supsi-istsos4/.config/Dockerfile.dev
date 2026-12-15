@@ -1,6 +1,10 @@
 ARG grafana_version=13.1.0-25893932881-ubuntu
 ARG grafana_image=grafana-enterprise
 ARG go_version=1.26.8
+ARG node_version=24.24.0
+
+FROM node:${node_version}-alpine AS node-alpine
+FROM node:${node_version}-bookworm-slim AS node-debian
 
 # Development stage - Complete development environment
 FROM grafana/${grafana_image}:${grafana_version} AS development
@@ -9,10 +13,12 @@ ARG go_version
 USER root
 
 # Install development dependencies
-RUN if grep -i -q alpine /etc/issue; then \
+RUN --mount=type=bind,from=node-alpine,source=/usr/local,target=/mnt/node-alpine \
+    --mount=type=bind,from=node-debian,source=/usr/local,target=/mnt/node-debian \
+    if grep -i -q alpine /etc/issue; then \
+    node_dir=/mnt/node-alpine && \
     apk add --no-cache \
-    nodejs \
-    npm \
+    libstdc++ \
     git \
     bash \
     curl \
@@ -21,11 +27,11 @@ RUN if grep -i -q alpine /etc/issue; then \
     supervisor \
     su-exec; \
     elif grep -i -q ubuntu /etc/issue; then \
+    node_dir=/mnt/node-debian && \
     DEBIAN_FRONTEND=noninteractive && \
     apt-get update && \
     apt-get install -y \
-    nodejs \
-    npm \
+    libstdc++6 \
     git \
     bash \
     curl \
@@ -35,7 +41,13 @@ RUN if grep -i -q alpine /etc/issue; then \
     rm -rf /var/lib/apt/lists/*; \
     else \
     echo 'ERROR: Unsupported base image' && /bin/false; \
-    fi
+    fi && \
+    install -m 755 "$node_dir/bin/node" /usr/local/bin/node && \
+    mkdir -p /usr/local/lib/node_modules && \
+    cp -R "$node_dir/lib/node_modules/npm" /usr/local/lib/node_modules/ && \
+    ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    node --version && npm --version
 
 RUN set -eux; \
     arch="$(uname -m)"; \
@@ -81,7 +93,7 @@ ENTRYPOINT ["/entrypoint-dev.sh"]
 CMD ["/run.sh"]
 
 # Production stage - optimized for production deployment
-FROM node:18-alpine AS builder
+FROM node-alpine AS builder
 
 WORKDIR /plugin
 

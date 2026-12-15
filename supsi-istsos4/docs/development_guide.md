@@ -2,11 +2,11 @@
 
 ## Prerequisites
 
-- Node.js 22.22.2 or newer and npm (the tested versions are Node.js 22.23.3 from `.nvmrc` and npm 10.9.9).
+- Node.js 24.5 or later in the Node 24 series. Use the repository pin in `.nvmrc` (24.24.0) with npm 11.21.3 to match the release workflow.
 - Go 1.26.8 or newer and [Mage](https://magefile.org/) for backend builds and tests.
 - Docker Compose for the provisioned Grafana environment.
 
-The official scaffold is `@grafana/create-plugin` 7.12.1. See the [upgrade verification report](toolchain-upgrade-2026-10-08.md) for tested versions and remaining upstream security findings.
+See the [October 2026 verification report](toolchain-upgrade-2026-10-08.md) for the previous toolchain upgrade.
 
 ```bash
 git clone https://github.com/istSOS/supsi-istsos4-grafana.git
