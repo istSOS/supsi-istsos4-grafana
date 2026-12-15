@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Update Go to 1.27.5, the Grafana Go SDK to 0.303.3, and affected backend dependencies to address findings from Grafana's plugin validation.
+
 ## 1.1.3 (2026-12-15)
 
 ### Added
