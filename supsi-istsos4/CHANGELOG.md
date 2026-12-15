@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Add native `in` list filters and `not` negation for individual conditions and nested groups, including expanded Observations and multivalue Grafana variables.
+
 ### Fixed
 
 - Sort observation time series by ascending timestamp before returning them to Grafana, preserving timestamp/value pairs when API queries select the latest observations with descending order.

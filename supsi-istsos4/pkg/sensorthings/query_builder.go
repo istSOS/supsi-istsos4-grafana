@@ -17,6 +17,15 @@ func BuildURL(baseURL string, query models.IstSOS4Query) (string, error) {
 	if query.Entity == "" {
 		return "", fmt.Errorf("entity is required")
 	}
+	if strings.TrimSpace(query.Expression) == "" {
+		for _, filter := range query.Filters {
+			if filter.Operator == "in" {
+				if _, err := buildInFilter(filter.Field, filter.Field, filter.Value); err != nil {
+					return "", fmt.Errorf("invalid In filter for %s: %w", filter.Field, err)
+				}
+			}
+		}
+	}
 	query = prepareQuery(query)
 
 	base, err := url.Parse(strings.TrimRight(baseURL, "/") + "/")
@@ -286,7 +295,11 @@ func buildGroupedFilterExpression(filters []models.FilterCondition, group *model
 		if node.Combinator == "or" {
 			operator = " or "
 		}
-		return "(" + strings.Join(parts, operator) + ")"
+		expression := "(" + strings.Join(parts, operator) + ")"
+		if node.Negated {
+			return "not " + expression
+		}
+		return expression
 	}
 	expression := render(*group)
 	mandatory := []models.FilterCondition{}
@@ -306,8 +319,29 @@ func buildGroupedFilterExpression(filters []models.FilterCondition, group *model
 }
 
 func buildFilterCondition(filter models.FilterCondition) string {
+	expression := buildUnnegatedFilterCondition(filter)
+	if expression != "" && filter.Negated {
+		return "not (" + expression + ")"
+	}
+	return expression
+}
+
+func buildUnnegatedFilterCondition(filter models.FilterCondition) string {
 	if filter.Operator == "" || filter.Field == "" {
 		return ""
+	}
+	if filter.Operator == "in" {
+		path := filter.Field
+		if filter.Type == "entity" {
+			if filter.Entity == "" {
+				return ""
+			}
+			path = normalizeRelatedEntityName(filter.Entity) + "/" + filter.Field
+		} else if filter.Type == "variable" {
+			path = strings.Trim(string(filter.Entity)+"/"+filter.Field, "/")
+		}
+		expression, _ := buildInFilter(path, filter.Field, filter.Value)
+		return expression
 	}
 
 	switch filter.Type {
@@ -462,6 +496,44 @@ func buildEntityFilter(filter models.FilterCondition) string {
 	}
 	path := normalizeRelatedEntityName(filter.Entity) + "/" + filter.Field
 	return buildSimpleFilter(path, filter.Operator, filter.Field, filter.Value)
+}
+
+func buildInFilter(path, field string, raw json.RawMessage) (string, error) {
+	var values []json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil {
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			for _, part := range strings.Split(text, ",") {
+				value, _ := json.Marshal(strings.TrimSpace(part))
+				values = append(values, value)
+			}
+		} else {
+			values = []json.RawMessage{raw}
+		}
+	}
+	if len(values) == 0 {
+		return "", fmt.Errorf("provide at least one non-empty value")
+	}
+	parts := make([]string, 0, len(values))
+	for _, rawValue := range values {
+		var value any
+		decoder := json.NewDecoder(strings.NewReader(string(rawValue)))
+		decoder.UseNumber()
+		if err := decoder.Decode(&value); err != nil {
+			return "", fmt.Errorf("list values must be strings, numbers, or booleans")
+		}
+		switch typed := value.(type) {
+		case string:
+			if strings.TrimSpace(typed) == "" {
+				return "", fmt.Errorf("provide at least one non-empty value")
+			}
+		case json.Number, bool:
+		default:
+			return "", fmt.Errorf("list values must be strings, numbers, or booleans")
+		}
+		parts = append(parts, formatFilterValue(field, rawValue))
+	}
+	return fmt.Sprintf("%s in (%s)", path, strings.Join(parts, ",")), nil
 }
 
 func buildSimpleFilter(path string, operator string, field string, raw json.RawMessage) string {

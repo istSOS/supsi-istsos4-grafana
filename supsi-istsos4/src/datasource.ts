@@ -13,6 +13,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { compareEntityNames } from './utils/utils';
 import { DEFAULT_QUERY, IstSOS4Query, MyDataSourceOptions } from './types';
+import { membershipValues, MembershipValue } from './utils/filterValues';
 
 export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSourceOptions> {
   constructor(instanceSettings: DataSourceInstanceSettings<MyDataSourceOptions>) {
@@ -47,7 +48,10 @@ export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSource
         .map((filter) => {
           const filterWithVariables = {
             ...filter,
-            value: this.applyFilterValueVariableSubstitution(filter.value, scopedVars),
+            value:
+              filter.operator === 'in' && !modifiedQuery.expression?.trim()
+                ? this.applyMembershipVariableSubstitution(filter.value, scopedVars)
+                : this.applyFilterValueVariableSubstitution(filter.value, scopedVars),
           } as typeof filter & { startDate?: string; endDate?: string };
 
           if (filterWithVariables.startDate) {
@@ -91,7 +95,10 @@ export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSource
     return modifiedQuery;
   }
 
-  async metricFindQuery(query: IstSOS4Query, options?: { scopedVars?: ScopedVars; range?: DataQueryRequest['range'] }): Promise<MetricFindValue[]> {
+  async metricFindQuery(
+    query: IstSOS4Query,
+    options?: { scopedVars?: ScopedVars; range?: DataQueryRequest['range'] }
+  ): Promise<MetricFindValue[]> {
     const scopedVars = options?.scopedVars ?? {};
     const target: IstSOS4Query = {
       ...this.applyTemplateVariables(query, scopedVars),
@@ -99,7 +106,11 @@ export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSource
       queryType: 'variable',
     };
     const now = dateTime();
-    const range = options?.range ?? { from: dateTime(now).subtract(1, 'hour'), to: now, raw: { from: 'now-1h', to: 'now' } };
+    const range = options?.range ?? {
+      from: dateTime(now).subtract(1, 'hour'),
+      to: now,
+      raw: { from: 'now-1h', to: 'now' },
+    };
     const request: DataQueryRequest<IstSOS4Query> = {
       // Grafana cancels in-flight requests that share a request ID.
       requestId: `istsos4-variable-${uuidv4()}`,
@@ -144,7 +155,10 @@ export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSource
         if (!substituted.includes(',')) {
           return `${field} ${operator} ${this.formatCustomExpressionValue(field, substituted)}`;
         }
-        const values = substituted.split(',').map((value) => value.trim()).filter(Boolean);
+        const values = substituted
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean);
         if (values.length === 0) {
           return match;
         }
@@ -160,7 +174,10 @@ export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSource
         return match;
       }
       const substituted = getTemplateSrv().replace(quotedContent, scopedVars);
-      return `'${substituted.split(',').map((value) => value.trim()).join("','")}'`;
+      return `'${substituted
+        .split(',')
+        .map((value) => value.trim())
+        .join("','")}'`;
     });
 
     return quotedVariables.replace(/\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*/g, (match) => {
@@ -180,6 +197,33 @@ export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSource
       throw new Error(`Entity ID variable "${entityId}" must resolve to a single numeric ID.`);
     }
     return Number(replacedEntityId);
+  }
+
+  private applyMembershipVariableSubstitution(value: unknown, scopedVars: ScopedVars): MembershipValue[] {
+    const values = membershipValues(value);
+    if (!values.length) {
+      throw new Error('In filters require at least one non-empty value.');
+    }
+    return values.flatMap((item) => {
+      if (typeof item !== 'string' || !item.includes('$')) {
+        return [item];
+      }
+      const substituted = getTemplateSrv().replace(item, scopedVars, 'json');
+      let resolved: unknown = substituted;
+      try {
+        resolved = JSON.parse(substituted);
+      } catch {
+        // Explicit variable formats such as :csv can return a plain list.
+      }
+      // JSON strings are one literal, even if the string contains a comma.
+      const expanded = membershipValues(
+        typeof resolved === 'string' && resolved !== substituted ? [resolved] : resolved
+      );
+      if (!expanded.length || substituted === item) {
+        throw new Error(`Variable ${item} must resolve to one or more values for In.`);
+      }
+      return expanded;
+    });
   }
 
   private applyFilterValueVariableSubstitution(value: unknown, scopedVars: ScopedVars): any {
@@ -202,8 +246,23 @@ export class DataSource extends DataSourceWithBackend<IstSOS4Query, MyDataSource
 
   private isODataQueryOption(value: string): boolean {
     return [
-      '$apply', '$batch', '$compute', '$count', '$expand', '$filter', '$format', '$it', '$metadata',
-      '$orderby', '$resultFormat', '$root', '$search', '$select', '$skip', '$skiptoken', '$top',
+      '$apply',
+      '$batch',
+      '$compute',
+      '$count',
+      '$expand',
+      '$filter',
+      '$format',
+      '$it',
+      '$metadata',
+      '$orderby',
+      '$resultFormat',
+      '$root',
+      '$search',
+      '$select',
+      '$skip',
+      '$skiptoken',
+      '$top',
     ].includes(value);
   }
 }

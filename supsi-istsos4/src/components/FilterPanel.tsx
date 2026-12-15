@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { Button, InlineField, InlineFieldRow, Input, Select, TextArea, useStyles2 } from '@grafana/ui';
+import {
+  Button,
+  Checkbox,
+  InlineField,
+  InlineFieldRow,
+  Input,
+  MultiSelect,
+  Select,
+  TextArea,
+  useStyles2,
+} from '@grafana/ui';
 import { GrafanaTheme2, SelectableValue } from '@grafana/data';
 import { css } from '@emotion/css';
 import { v4 as uuidv4 } from 'uuid';
@@ -25,6 +35,7 @@ import {
 } from '../utils/constants';
 import { ensureClosedRing, parseCoordinateString, getSingularEntityName } from '../utils/utils';
 import { normalizeFilterGroup, updateFilterGroup, groupFilterIds } from '../utils/filterGroups';
+import { membershipValues, MembershipValue } from '../utils/filterValues';
 import { MapWithTerraDraw } from './MapWithTerraDraw';
 
 interface FilterPanelProps {
@@ -176,14 +187,20 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       });
     }
     const temporal = filter as TemporalFilter;
+    const supportsMembership = filter.field !== 'result' && filter.field !== 'phenomenonTime';
+    const isMembership = filter.operator === 'in';
+    const listValues = isMembership ? membershipValues(filter.value) : [];
     const isRange =
-      filter.type === 'temporal' && !TEMPORAL_FUNCTIONS.some((option) => option.value === filter.operator);
+      filter.type === 'temporal' &&
+      !isMembership &&
+      !TEMPORAL_FUNCTIONS.some((option) => option.value === filter.operator);
     const isDate = filter.type === 'observation' && ['phenomenonTime', 'resultTime'].includes(filter.field);
     const textField = !['@iot.id', 'id', 'result', 'phenomenonTime', 'resultTime'].includes(filter.field);
     const operators =
       filter.type === 'temporal'
         ? [
             { label: 'Between', value: 'range' },
+            COMPARISON_OPERATORS.find((option) => option.value === 'in')!,
             ...TEMPORAL_FUNCTIONS.map((option) => ({ ...option, label: `${option.label} equals` })),
           ]
         : [
@@ -202,6 +219,13 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     return (
       <div key={filter.id} className={styles.rule}>
         <div className={styles.ruleRow}>
+          <InlineField label="Not" tooltip="Negate this condition">
+            <Checkbox
+              aria-label="Not condition"
+              value={Boolean(filter.negated)}
+              onChange={(event) => updateFilter(filter.id, { negated: event.currentTarget.checked })}
+            />
+          </InlineField>
           <InlineField label="Field">
             <Select
               aria-label="Field"
@@ -212,7 +236,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                 const choice = choices.find((item) => item.value === option.value);
                 if (choice) {
                   onFiltersChange(
-                    filters.map((item) => (item.id === filter.id ? newCondition(choice, item.id) : item)),
+                    filters.map((item) =>
+                      item.id === filter.id ? { ...newCondition(choice, item.id), negated: item.negated } : item
+                    ),
                     main,
                     observations
                   );
@@ -226,11 +252,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
               <InlineField label="Operator">
                 <Select
                   aria-label="Operator"
-                  options={operators}
+                  options={operators.filter((option) => supportsMembership || option.value !== 'in')}
                   value={isRange ? 'range' : filter.operator}
                   width={25}
                   onChange={(option) => {
-                    if (filter.type === 'temporal') {
+                    if (filter.type === 'temporal' && option.value !== 'in') {
                       updateFilter(
                         filter.id,
                         option.value === 'range'
@@ -247,12 +273,40 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                             } as Partial<TemporalFilter>)
                       );
                     } else {
-                      updateFilter(filter.id, { operator: option.value as FilterCondition['operator'] });
+                      updateFilter(filter.id, {
+                        operator: option.value as FilterCondition['operator'],
+                        value:
+                          option.value === 'in'
+                            ? membershipValues(filter.value)
+                            : Array.isArray(filter.value)
+                              ? filter.value.join(',')
+                              : filter.value,
+                        ...(filter.type === 'temporal' ? { startDate: undefined, endDate: undefined } : {}),
+                      });
                     }
                   }}
                 />
               </InlineField>
-              {isRange ? (
+              {isMembership ? (
+                <InlineField label="Values" invalid={!listValues.length} error="Add at least one value.">
+                  <MultiSelect<MembershipValue>
+                    aria-label="Values"
+                    options={listValues.map((value) => ({ label: String(value), value }))}
+                    value={listValues.map((value) => ({ label: String(value), value }))}
+                    allowCustomValue
+                    isClearable
+                    invalid={!listValues.length}
+                    width={30}
+                    placeholder="Add a value or $variable"
+                    onCreateOption={(value) => {
+                      if (value.trim()) {
+                        updateFilter(filter.id, { value: [...listValues, value.trim()] });
+                      }
+                    }}
+                    onChange={(options) => updateFilter(filter.id, { value: options.map((option) => option.value!) })}
+                  />
+                </InlineField>
+              ) : isRange ? (
                 <>
                   <InlineField label="From (UTC)">
                     <Input
@@ -310,6 +364,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             Remove
           </Button>
         </div>
+        {isMembership && !listValues.length && (
+          <div role="alert" className={styles.validationMessage}>
+            Add at least one value for In.
+          </div>
+        )}
         {isRange &&
           temporal.startDate &&
           temporal.endDate &&
@@ -341,6 +400,16 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         }
       >
         <div className={styles.groupHeader}>
+          <InlineField label="Not" tooltip="Negate this entire group">
+            <Checkbox
+              aria-label="Not group"
+              value={Boolean(group.negated)}
+              onChange={(event) => {
+                const negated = event.currentTarget.checked;
+                change((node) => ({ ...node, negated }));
+              }}
+            />
+          </InlineField>
           <InlineField label="Match">
             <Select
               aria-label="Match"
@@ -433,30 +502,35 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         if (!filter) {
           return '';
         }
+        const summarize = (expression: string) => (filter.negated ? `NOT (${expression})` : expression);
         const field =
           [...fieldChoices(false), ...fieldChoices(true)].find((choice) => choice.value === fieldKey(filter))?.label ||
           filter.field;
         if (filter.type === 'spatial') {
-          return `${field} ${
-            SPATIAL_OPERATORS.find((option) => option.value === filter.operator)?.label?.toLowerCase() ||
-            filter.operator
-          } drawn geometry`;
+          return summarize(
+            `${field} ${
+              SPATIAL_OPERATORS.find((option) => option.value === filter.operator)?.label?.toLowerCase() ||
+              filter.operator
+            } drawn geometry`
+          );
         }
         const temporal = filter as TemporalFilter;
         if (filter.type === 'temporal' && temporal.startDate && temporal.endDate) {
-          return `${field} between ${temporal.startDate} and ${temporal.endDate}`;
+          return summarize(`${field} between ${temporal.startDate} and ${temporal.endDate}`);
         }
         const operator =
           [...COMPARISON_OPERATORS, ...STRING_OPERATORS, ...TEMPORAL_FUNCTIONS].find(
             (option) => option.value === filter.operator
           )?.label || filter.operator;
-        return `${field} ${filter.operator === 'substringof' ? 'contains' : operator.toLowerCase()} ${JSON.stringify(
-          filter.value ?? ''
-        )}`;
+        return summarize(
+          `${field} ${filter.operator === 'substringof' ? 'contains' : operator.toLowerCase()} ${JSON.stringify(
+            filter.value ?? ''
+          )}`
+        );
       })
       .filter(Boolean);
     parts.push(...group.groups.map(summarizeGroup).filter(Boolean));
-    return parts.length ? `(${parts.join(` ${group.combinator.toUpperCase()} `)})` : '';
+    return parts.length ? `${group.negated ? 'NOT ' : ''}(${parts.join(` ${group.combinator.toUpperCase()} `)})` : '';
   };
   const renderSpatialFilter = (filter: SpatialFilter) => {
     const rings = filter.geometryType === 'Polygon' ? filter.rings || [{ coordinates: [] }] : [];

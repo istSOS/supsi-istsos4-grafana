@@ -45,6 +45,7 @@ type IstSOS4Query struct {
 type FilterGroup struct {
 	ID         string        `json:"id"`
 	Combinator string        `json:"combinator"`
+	Negated    bool          `json:"negated,omitempty"`
 	FilterIDs  []string      `json:"filterIds"`
 	Groups     []FilterGroup `json:"groups"`
 }
@@ -85,6 +86,7 @@ type FilterCondition struct {
 	Type         string          `json:"type"`
 	Field        string          `json:"field"`
 	Operator     string          `json:"operator"`
+	Negated      bool            `json:"negated,omitempty"`
 	Value        json.RawMessage `json:"value,omitempty"`
 	Entity       EntityType      `json:"entity,omitempty"`
 	VariableName string          `json:"variableName,omitempty"`

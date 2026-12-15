@@ -604,6 +604,20 @@ func TestBuildURLKeepsRootNameAndExpandedObservationOrderingSeparate(t *testing.
 	}
 }
 
+func TestBuildURLRejectsInvalidInLists(t *testing.T) {
+	for _, raw := range []string{`[]`, `null`, `""`, `[""]`, `[1,null]`, `[{}]`, `[[1,2]]`, `"1,,2"`, `{}`} {
+		t.Run(raw, func(t *testing.T) {
+			_, err := BuildURL("https://example.test/v1.1", models.IstSOS4Query{
+				Entity:  models.EntityDatastreams,
+				Filters: []models.FilterCondition{{ID: "a", Type: "basic", Field: "id", Operator: "in", Value: json.RawMessage(raw)}},
+			})
+			if err == nil {
+				t.Fatal("expected invalid In values to reject the query")
+			}
+		})
+	}
+}
+
 func TestSharedFilterGroupExamples(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/filter_groups.json")
 	if err != nil {

@@ -96,6 +96,7 @@ export const FILTER_TYPES: Array<SelectableValue<FilterType>> = [
 export const COMPARISON_OPERATORS: Array<SelectableValue<ComparisonOperator>> = [
   { label: 'Equals', value: 'eq', description: 'Equal to' },
   { label: 'Not Equals', value: 'ne', description: 'Not equal to' },
+  { label: 'In', value: 'in', description: 'Matches any value in a list' },
   { label: 'Greater Than', value: 'gt', description: 'Greater than' },
   { label: 'Greater Than or Equal', value: 'ge', description: 'Greater than or equal to' },
   { label: 'Less Than', value: 'lt', description: 'Less than' },

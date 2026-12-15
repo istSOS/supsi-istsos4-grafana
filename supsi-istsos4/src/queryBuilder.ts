@@ -12,6 +12,7 @@ import {
   EntityFilter,
 } from './types';
 import { compareEntityNames, getSingularEntityName } from './utils/utils';
+import { membershipValues } from './utils/filterValues';
 
 /*
 This file contains the Query Builder class.
@@ -303,28 +304,46 @@ function appendTimeRangeOrderByToExpression(expression: string, query: IstSOS4Qu
 export function buildFilterExpression(filters: FilterCondition[]): string {
   const expressions = filters
     .map((filter) => {
-      switch (filter.type) {
-        case 'temporal':
-          return buildTemporalFilter(filter as TemporalFilter);
-        case 'basic':
-          return buildBasicFilter(filter);
-        case 'measurement':
-          return buildMeasurementFilter(filter);
-        case 'spatial':
-          return buildSpatialFilter(filter as SpatialFilter);
-        case 'observation':
-          return buildObservationFilter(filter as ObservationFilter);
-        case 'variable':
-          return buildVariableFilter(filter as VariableFilter);
-        case 'entity':
-          return buildEntityFilter(filter as EntityFilter);
-        default:
-          return '';
-      }
+      const expression = buildFilterCondition(filter);
+      return expression && filter.negated ? `not (${expression})` : expression;
     })
     .filter((expr) => expr !== '');
 
   return expressions.join(' and ');
+}
+
+function buildFilterCondition(filter: FilterCondition): string {
+  if (filter.operator === 'in') {
+    const values = membershipValues(filter.value);
+    if (!values.length || (filter.type === 'entity' && !filter.entity)) {
+      return '';
+    }
+    const path =
+      filter.type === 'entity'
+        ? `${getSingularEntityName(filter.entity!)}/${filter.field}`
+        : filter.type === 'variable'
+          ? `${filter.entity}/${filter.field}`
+          : filter.field;
+    return `${path} in (${values.map((value) => formatFilterValue(filter.field, value)).join(',')})`;
+  }
+  switch (filter.type) {
+    case 'temporal':
+      return buildTemporalFilter(filter as TemporalFilter);
+    case 'basic':
+      return buildBasicFilter(filter);
+    case 'measurement':
+      return buildMeasurementFilter(filter);
+    case 'spatial':
+      return buildSpatialFilter(filter as SpatialFilter);
+    case 'observation':
+      return buildObservationFilter(filter as ObservationFilter);
+    case 'variable':
+      return buildVariableFilter(filter as VariableFilter);
+    case 'entity':
+      return buildEntityFilter(filter as EntityFilter);
+    default:
+      return '';
+  }
 }
 
 /** Build explicit groups; unreferenced conditions remain mandatory for older clients. */
@@ -351,7 +370,8 @@ export function buildGroupedFilterExpression(filters: FilterCondition[], group?:
     if (!parts.length) {
       return '';
     }
-    return `(${parts.join(node.combinator === 'or' ? ' or ' : ' and ')})`;
+    const expression = `(${parts.join(node.combinator === 'or' ? ' or ' : ' and ')})`;
+    return node.negated ? `not ${expression}` : expression;
   };
   const expression = render(group);
   const mandatory = buildFilterExpression([

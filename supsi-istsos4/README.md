@@ -49,7 +49,11 @@ Choose **Add condition**, then select a field, an operator, and a value. Related
 
 Use **All conditions (AND)** when every rule must match, or **Any condition (OR)** when at least one rule must match. **Add group** creates a nested set with its own All/Any choice. For example, put two Name conditions in an Any group and a Unit Symbol condition alongside it in the outer All group: `(Name = north OR Name = south) AND Unit Symbol = °C`. The summary below the editor shows the grouping.
 
+Choose **In** to match a list of values. Add each literal or Grafana variable as a separate value; a multivalue variable expands into the list when the query runs. Lists require at least one value. Enable **Not** on a condition to exclude its matches, for example `not (id in (1,2,3))`, or on a group to negate the entire All/Any expression. **Not** with **Any condition (OR)** means none of those conditions may match. These controls use istSOS4's native `in` and `not` syntax; other SensorThings services must support that syntax to execute these filters.
+
 For Datastreams, **Expanded observations** has its own conditions and groups. Adding a condition there includes the Observations expansion automatically. The Grafana time range and dashboard variable constraints remain mandatory outside the selected All/Any groups. Existing dashboards retain AND behavior until you change it.
+
+In observation filters, match multiple **Result** or **Phenomenon Time** values by placing one **Equals** condition per value in an **Any condition (OR)** group.
 
 ## Development
 

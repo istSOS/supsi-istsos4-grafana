@@ -110,6 +110,7 @@ export type ResultFormat = 'default' | 'dataArray';
 
 // Filter operators
 export type FilterOperator =
+  | 'in'
   | 'eq'
   | 'ne'
   | 'gt'
@@ -148,15 +149,10 @@ export type FilterField =
   | 'properties'
   | string;
 
-export type ComparisonOperator = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le';
+export type ComparisonOperator = 'eq' | 'ne' | 'gt' | 'ge' | 'lt' | 'le' | 'in';
 export type StringOperator = 'startswith' | 'endswith' | 'substringof';
 export type SpatialOperator =
-  | 'st_within'
-  | 'st_intersects'
-  | 'st_distance'
-  | 'geo.distance'
-  | 'geo.length'
-  | 'geo.intersects';
+  'st_within' | 'st_intersects' | 'st_distance' | 'geo.distance' | 'geo.length' | 'geo.intersects';
 export type TemporalFunction = 'year' | 'month' | 'day' | 'hour' | 'minute' | 'second';
 
 export interface FilterCondition {
@@ -165,6 +161,7 @@ export interface FilterCondition {
   field: FilterField;
   operator: ComparisonOperator | StringOperator | SpatialOperator | TemporalFunction;
   value: string | number | boolean | object | null;
+  negated?: boolean;
   // for variable filter
   entity?: EntityType;
 }
@@ -173,6 +170,7 @@ export interface FilterCondition {
 export interface FilterGroup {
   id: string;
   combinator: 'and' | 'or';
+  negated?: boolean;
   filterIds: string[];
   groups: FilterGroup[];
 }

@@ -438,5 +438,297 @@
       }
     },
     "expectedFilter": "((name eq 'A') and ((name eq 'B')))"
+  },
+  {
+    "name": "native In keeps numeric ID values",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "basic",
+          "field": "id",
+          "operator": "in",
+          "value": [
+            1,
+            "2",
+            3
+          ]
+        }
+      ]
+    },
+    "expectedFilter": "id in (1,2,3)"
+  },
+  {
+    "name": "native In accepts comma-separated legacy values",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "basic",
+          "field": "id",
+          "operator": "in",
+          "value": "1, 2,3"
+        }
+      ]
+    },
+    "expectedFilter": "id in (1,2,3)"
+  },
+  {
+    "name": "native In escapes string lists and preserves literal commas",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "basic",
+          "field": "name",
+          "operator": "in",
+          "value": [
+            "A,B",
+            "O'Brien",
+            "01"
+          ]
+        }
+      ]
+    },
+    "expectedFilter": "name in ('A,B','O''Brien','01')"
+  },
+  {
+    "name": "Not negates an In condition",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "basic",
+          "field": "id",
+          "operator": "in",
+          "value": [
+            1,
+            2,
+            3
+          ],
+          "negated": true
+        }
+      ]
+    },
+    "expectedFilter": "not (id in (1,2,3))"
+  },
+  {
+    "name": "Not Any implements NOR in nested groups",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "basic",
+          "field": "id",
+          "operator": "in",
+          "value": [
+            1,
+            2
+          ]
+        },
+        {
+          "id": "b",
+          "type": "basic",
+          "field": "name",
+          "operator": "eq",
+          "value": "A"
+        },
+        {
+          "id": "c",
+          "type": "basic",
+          "field": "description",
+          "operator": "eq",
+          "value": "B"
+        }
+      ],
+      "filterGroup": {
+        "id": "root",
+        "combinator": "and",
+        "negated": false,
+        "filterIds": [
+          "a"
+        ],
+        "groups": [
+          {
+            "id": "excluded",
+            "combinator": "or",
+            "negated": true,
+            "filterIds": [
+              "b",
+              "c"
+            ],
+            "groups": []
+          }
+        ]
+      }
+    },
+    "expectedFilter": "((id in (1,2)) and not ((name eq 'A') or (description eq 'B')))"
+  },
+  {
+    "name": "Not negates a complete date range",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "temporal",
+          "field": "phenomenonTime",
+          "operator": "ge",
+          "value": null,
+          "startDate": "2026-09-01T00:00:00Z",
+          "endDate": "2026-09-02T00:00:00Z",
+          "negated": true
+        }
+      ]
+    },
+    "expectedFilter": "not (phenomenonTime ge '2026-09-01T00:00:00Z' and phenomenonTime le '2026-09-02T00:00:00Z')"
+  },
+  {
+    "name": "native In supports related entities and measurements",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "entity",
+          "field": "@iot.id",
+          "operator": "in",
+          "value": [
+            1,
+            2
+          ],
+          "entity": "Sensors"
+        },
+        {
+          "id": "b",
+          "type": "measurement",
+          "field": "unitOfMeasurement/symbol",
+          "operator": "in",
+          "value": [
+            "m",
+            "cm"
+          ],
+          "negated": true
+        }
+      ]
+    },
+    "expectedFilter": "Sensor/@iot.id in (1,2) and not (unitOfMeasurement/symbol in ('m','cm'))"
+  },
+  {
+    "name": "native In supports timestamp lists",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "temporal",
+          "field": "phenomenonTime",
+          "operator": "in",
+          "value": [
+            "2026-09-01T00:00:00Z",
+            "2026-09-02T00:00:00Z"
+          ]
+        }
+      ]
+    },
+    "expectedFilter": "phenomenonTime in ('2026-09-01T00:00:00Z','2026-09-02T00:00:00Z')"
+  },
+  {
+    "name": "empty negated groups produce no Not expression",
+    "query": {
+      "refId": "A",
+      "entity": "Things",
+      "filters": [
+        {
+          "id": "a",
+          "type": "basic",
+          "field": "name",
+          "operator": "eq",
+          "value": "A"
+        }
+      ],
+      "filterGroup": {
+        "id": "root",
+        "combinator": "and",
+        "negated": true,
+        "filterIds": [],
+        "groups": []
+      }
+    },
+    "expectedFilter": "name eq 'A'"
+  },
+  {
+    "name": "expanded observations support In and Not with their own time range",
+    "query": {
+      "refId": "A",
+      "entity": "Datastreams",
+      "filters": [
+        {
+          "id": "a",
+          "type": "basic",
+          "field": "id",
+          "operator": "in",
+          "value": [
+            1,
+            2
+          ]
+        },
+        {
+          "id": "results",
+          "type": "observation",
+          "field": "result",
+          "operator": "in",
+          "value": [
+            -999,
+            -998
+          ]
+        }
+      ],
+      "filterGroup": {
+        "id": "root",
+        "combinator": "and",
+        "negated": false,
+        "filterIds": [
+          "a"
+        ],
+        "groups": []
+      },
+      "observationFilterGroup": {
+        "id": "root",
+        "combinator": "and",
+        "negated": true,
+        "filterIds": [
+          "results"
+        ],
+        "groups": []
+      },
+      "fromTo": {
+        "from": "2026-09-01T00:00:00Z",
+        "to": "2026-09-02T00:00:00Z"
+      },
+      "expand": [
+        {
+          "entity": "Observations",
+          "subQuery": {
+            "useGrafanaTimeRange": true
+          }
+        }
+      ]
+    },
+    "expectedFilter": "((id in (1,2)))",
+    "expectedExpand": "Observations($filter=not ((result in (-999,-998))) and phenomenonTime ge '2026-09-01T00:00:00Z' and phenomenonTime le '2026-09-02T00:00:00Z';$orderby=phenomenonTime)"
   }
 ]

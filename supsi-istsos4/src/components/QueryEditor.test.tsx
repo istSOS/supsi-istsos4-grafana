@@ -111,6 +111,12 @@ jest.mock('@grafana/ui', () => {
     InlineField,
     InlineFieldRow: container,
     Input,
+    Checkbox: ({
+      value,
+      ...props
+    }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value'> & { value: boolean }) => (
+      <input {...props} type="checkbox" checked={value} />
+    ),
     Select,
     FieldSet,
     MultiSelect,
@@ -438,4 +444,35 @@ it('adds an Observation expansion with a time range and persists independent gro
     })
   );
   expect(screen.getByRole('heading', { name: 'Expand Result Options' })).toBeInTheDocument();
+});
+
+it('previews saved In and Not filters inside expanded Observations and persists negation changes', () => {
+  const onChange = jest.fn();
+  render(
+    <EditorHarness
+      onChange={onChange}
+      initialQuery={{
+        refId: 'A',
+        entity: 'Datastreams',
+        filters: [
+          { id: 'excluded', type: 'observation', field: 'result', operator: 'in', value: [-999, -998], negated: true },
+        ],
+        observationFilterGroup: { id: 'root', combinator: 'or', negated: true, filterIds: ['excluded'], groups: [] },
+        expand: [{ entity: 'Observations' }],
+      }}
+    />
+  );
+  expect(screen.getByText(/\$expand=Observations\(\$filter=not/)).toHaveTextContent(
+    'not ((not (result in (-999,-998))))'
+  );
+  const scope = within(screen.getByRole('group', { name: 'Expanded observation conditions' }));
+  expect(scope.getByRole('checkbox', { name: 'Not group' })).toBeChecked();
+  expect(scope.getByRole('checkbox', { name: 'Not condition' })).toBeChecked();
+  fireEvent.click(scope.getByRole('checkbox', { name: 'Not group' }));
+  expect(onChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      observationFilterGroup: expect.objectContaining({ negated: false }),
+      filters: [expect.objectContaining({ operator: 'in', value: [-999, -998], negated: true })],
+    })
+  );
 });

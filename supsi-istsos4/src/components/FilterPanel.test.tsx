@@ -57,6 +57,43 @@ jest.mock('@grafana/ui', () => {
     InlineField,
     InlineFieldRow: container,
     Input: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
+    Checkbox: ({
+      value,
+      ...props
+    }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value'> & { value: boolean }) => (
+      <input {...props} type="checkbox" checked={value} />
+    ),
+    MultiSelect: ({
+      value,
+      onCreateOption,
+      onChange,
+      'aria-label': ariaLabel,
+    }: {
+      value: Array<{ label: string; value: string }>;
+      onCreateOption: (value: string) => void;
+      onChange: (value: Array<{ label: string; value: string }>) => void;
+      'aria-label': string;
+    }) => {
+      const [input, setInput] = React.useState('');
+      return (
+        <div>
+          <input aria-label={ariaLabel} value={input} onChange={(event) => setInput(event.target.value)} />
+          <button
+            onClick={() => {
+              onCreateOption(input);
+              setInput('');
+            }}
+          >
+            Add value
+          </button>
+          {value.map((option, index) => (
+            <button key={index} onClick={() => onChange(value.filter((_, i) => i !== index))}>
+              Remove {option.label}
+            </button>
+          ))}
+        </div>
+      );
+    },
     Select,
     TextArea: (props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...props} />,
     useStyles2: () => ({}),
@@ -96,6 +133,52 @@ function Harness({
 }
 
 describe('FilterPanel rule editor', () => {
+  it.each([
+    ['Observations', 'observation', 'result', 'Equals'],
+    ['Observations', 'observation', 'phenomenonTime', 'Equals'],
+    ['Datastreams', 'observation', 'result', 'Equals'],
+    ['Datastreams', 'observation', 'phenomenonTime', 'Equals'],
+    ['Datastreams', 'temporal', 'phenomenonTime', 'Between'],
+  ] as const)('omits In for %s / %s / %s', (entity, type, field, alternative) => {
+    render(<Harness entity={entity} startingFilters={[{ ...initial[0], type, field, value: '' }]} />);
+
+    const operator = within(screen.getByRole('combobox', { name: 'Operator' }));
+    expect(operator.queryByRole('option', { name: 'In' })).not.toBeInTheDocument();
+    expect(operator.getByRole('option', { name: alternative })).toBeInTheDocument();
+  });
+
+  it('builds a negated membership condition using a list of literal values', () => {
+    render(<Harness startingFilters={[{ ...initial[0], field: 'id', value: '1' }]} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Operator' }), { target: { value: 'in' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Values' }), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add value' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Not condition' }));
+    expect(screen.getByTestId('expression')).toHaveTextContent('((not (id in (1,2))))');
+    expect(screen.getByLabelText('Filter summary')).toHaveTextContent('NOT (id in ["1","2"])');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 2' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Add at least one value for In.');
+    expect(screen.getByTestId('expression')).toBeEmptyDOMElement();
+  });
+
+  it('keeps a name containing a comma as one membership value', () => {
+    render(<Harness startingFilters={[initial[0]]} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Operator' }), { target: { value: 'in' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Values' }), { target: { value: "B,C's" } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add value' }));
+    expect(screen.getByTestId('expression')).toHaveTextContent("name in ('A','B,C''s')");
+  });
+
+  it('negates an Any group and restores saved negated conditions', () => {
+    render(<Harness startingFilters={[{ ...initial[0], negated: true }, initial[1]]} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Match' }), { target: { value: 'or' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Not group' }));
+    expect(screen.getByTestId('expression')).toHaveTextContent("not ((not (name eq 'A')) or (description eq 'B'))");
+    expect(screen.getByLabelText('Filter summary')).toHaveTextContent(
+      'NOT (NOT (Name equals "A") OR Description equals "B")'
+    );
+  });
+
   it('loads legacy filters as All and changes them to Any without losing values', () => {
     render(<Harness />);
     expect(screen.getByRole('combobox', { name: 'Match' })).toHaveValue('and');
