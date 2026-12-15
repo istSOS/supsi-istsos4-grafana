@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Node.js 24.5 or later in the Node 24 series. Use the repository pin in `.nvmrc` (24.24.0) with npm 11.21.3 to match the release workflow.
-- Go 1.27.5 or newer and [Mage](https://magefile.org/) for backend builds and tests.
+- Go 1.27.5 and [Mage](https://magefile.org/) to match the backend release build. The `go.mod` minimum is Go 1.27.4 so Grafana's source validator can analyze the plugin with its current toolchain.
 - Docker Compose for the provisioned Grafana environment.
 
 See the [October 2026 verification report](toolchain-upgrade-2026-10-08.md) for the previous toolchain upgrade.

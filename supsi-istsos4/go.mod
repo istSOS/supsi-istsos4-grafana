@@ -1,6 +1,6 @@
 module github.com/ist-sos4/ist-sos4-grafana
 
-go 1.27.5
+go 1.27.4
 
 require github.com/grafana/grafana-plugin-sdk-go v0.303.3
 
